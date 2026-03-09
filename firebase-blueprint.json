@@ -1,0 +1,125 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "A user of the application.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "The user's unique ID from Firebase Auth."
+        },
+        "discordId": {
+          "type": "string",
+          "description": "The user's Discord ID."
+        },
+        "username": {
+          "type": "string",
+          "description": "The user's Discord username."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "user"],
+          "description": "The user's role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the user was created."
+        }
+      },
+      "required": ["uid", "discordId", "username", "role", "createdAt"]
+    },
+    "License": {
+      "title": "License",
+      "description": "A license key for the Discord bot.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The license key string."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["premium", "basic"],
+          "description": "The type of license."
+        },
+        "duration": {
+          "type": "string",
+          "description": "The duration of the license (e.g., '30일', '무제한')."
+        },
+        "maxUses": {
+          "type": "number",
+          "description": "Maximum number of servers this license can be used on."
+        },
+        "uses": {
+          "type": "number",
+          "description": "Current number of servers using this license."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["활성", "미사용", "만료"],
+          "description": "The status of the license."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "The UID of the admin who created the license."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the license expires. Null if unlimited."
+        }
+      },
+      "required": ["key", "type", "duration", "maxUses", "uses", "status", "createdBy", "createdAt"]
+    },
+    "ServerLicense": {
+      "title": "Server License",
+      "description": "Mapping of a Discord server to a license.",
+      "type": "object",
+      "properties": {
+        "serverId": {
+          "type": "string",
+          "description": "The Discord server ID."
+        },
+        "licenseKey": {
+          "type": "string",
+          "description": "The license key used."
+        },
+        "registeredBy": {
+          "type": "string",
+          "description": "The UID of the user who registered the license."
+        },
+        "registeredAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["serverId", "licenseKey", "registeredBy", "registeredAt"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/User"
+      },
+      "description": "Stores user profiles and roles."
+    },
+    "licenses/{licenseKey}": {
+      "schema": {
+        "$ref": "#/entities/License"
+      },
+      "description": "Stores all generated licenses."
+    },
+    "server_licenses/{serverId}": {
+      "schema": {
+        "$ref": "#/entities/ServerLicense"
+      },
+      "description": "Stores the active license for each server."
+    }
+  }
+}

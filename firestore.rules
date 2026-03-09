@@ -1,0 +1,151 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId} (Firebase Auth UID)
+    // Fields:
+    //   - uid: string (required)
+    //   - discordId: string (required)
+    //   - username: string (required)
+    //   - role: string (required, 'admin' or 'user')
+    //   - createdAt: string (required, ISO 8601 date string)
+    //
+    // Collection: licenses
+    // Document ID: {licenseKey}
+    // Fields:
+    //   - key: string (required)
+    //   - type: string (required, 'premium' or 'basic')
+    //   - duration: string (required)
+    //   - maxUses: number (required)
+    //   - uses: number (required)
+    //   - status: string (required, '활성', '미사용', '만료')
+    //   - createdBy: string (required)
+    //   - createdAt: string (required)
+    //   - expiresAt: string (optional)
+    //
+    // Collection: server_licenses
+    // Document ID: {serverId}
+    // Fields:
+    //   - serverId: string (required)
+    //   - licenseKey: string (required)
+    //   - registeredBy: string (required)
+    //   - registeredAt: string (required)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "ganghyeon0sgn@gmail.com" && request.auth.token.email_verified == true));
+    }
+    
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+    
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+    }
+    
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+    
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(['uid', 'discordId', 'username', 'role', 'createdAt']) &&
+             data.uid is string && data.uid.size() > 0 &&
+             data.discordId is string && data.discordId.size() > 0 &&
+             data.username is string && data.username.size() > 0 && data.username.size() < 100 &&
+             data.role in ['admin', 'user'] &&
+             isValidDateString(data.createdAt);
+    }
+    
+    function isValidLicense(data) {
+      return hasOnlyAllowedFields(['key', 'type', 'duration', 'maxUses', 'uses', 'status', 'createdBy', 'createdAt', 'expiresAt']) &&
+             data.key is string && data.key.size() > 0 && data.key.size() < 100 &&
+             data.type in ['premium', 'basic'] &&
+             data.duration is string && data.duration.size() > 0 && data.duration.size() < 50 &&
+             data.maxUses is number && data.maxUses > 0 &&
+             data.uses is number && data.uses >= 0 && data.uses <= data.maxUses &&
+             data.status in ['활성', '미사용', '만료'] &&
+             data.createdBy is string && data.createdBy.size() > 0 &&
+             isValidDateString(data.createdAt) &&
+             (!('expiresAt' in data) || data.expiresAt == null || isValidDateString(data.expiresAt));
+    }
+    
+    function isValidServerLicense(data) {
+      return hasOnlyAllowedFields(['serverId', 'licenseKey', 'registeredBy', 'registeredAt']) &&
+             data.serverId is string && data.serverId.size() > 0 && data.serverId.size() < 50 &&
+             data.licenseKey is string && data.licenseKey.size() > 0 && data.licenseKey.size() < 100 &&
+             data.registeredBy is string && data.registeredBy.size() > 0 &&
+             isValidDateString(data.registeredAt);
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (isOwner(userId) || isAdmin());
+      // Allow users to create their own profile, but they can't make themselves admin unless they already are
+      allow create: if isAuthenticated() && isOwner(userId) && isValidUser(request.resource.data) && 
+                    (request.resource.data.role == 'user' || isAdmin());
+      allow update: if isAuthenticated() && isOwner(userId) && isValidUser(request.resource.data) && 
+                    (request.resource.data.role == resource.data.role || isAdmin()) &&
+                    request.resource.data.uid == resource.data.uid &&
+                    request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+
+    match /licenses/{licenseKey} {
+      // Anyone authenticated can read a license to verify it
+      allow read: if isAuthenticated();
+      // Only admins can create or delete licenses
+      allow create: if isAdmin() && isValidLicense(request.resource.data);
+      allow delete: if isAdmin();
+      // Admins can update anything. Users can only increment 'uses' when registering a server.
+      allow update: if isAuthenticated() && isValidLicense(request.resource.data) &&
+                    (
+                      isAdmin() ||
+                      (
+                        // User registering a license
+                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uses', 'status']) &&
+                        request.resource.data.uses == resource.data.uses + 1 &&
+                        request.resource.data.uses <= resource.data.maxUses
+                      )
+                    );
+    }
+
+    match /server_licenses/{serverId} {
+      // Users can read their own server licenses (we can't easily check server ownership in rules, so allow read if authenticated)
+      allow read: if isAuthenticated();
+      // Users can register a license for a server
+      allow create: if isAuthenticated() && isValidServerLicense(request.resource.data) &&
+                    request.resource.data.registeredBy == request.auth.uid;
+      // Users can update/delete if they registered it, or admins
+      allow update: if isAuthenticated() && isValidServerLicense(request.resource.data) &&
+                    (resource.data.registeredBy == request.auth.uid || isAdmin()) &&
+                    request.resource.data.serverId == resource.data.serverId;
+      allow delete: if isAuthenticated() && (resource.data.registeredBy == request.auth.uid || isAdmin());
+    }
+  }
+}
